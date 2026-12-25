@@ -1,4 +1,5 @@
 
+import argparse
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -8,141 +9,55 @@ from transformer_blocks import Block
 
 
 # ==========================================
-# 1. CONFIGURATION
+# CONFIGURATION
 # ==========================================
 
 torch.manual_seed(42)
 
 device = torch.device("cpu")
 
-print("PyTorch:", torch.__version__)
-print("Device:", device)
+BLOCK_SIZE = 6
+EMBEDDING_DIM = 32
+N_HEADS = 2
+N_LAYERS = 2
+
+BATCH_SIZE = 16
+LEARNING_RATE = 1e-3
+EPOCHS = 1500
+
+CORPUS_FILE = "corpus.txt"
+TOKENIZER_FILE = "tokenizer.model"
+MODEL_FILE = "tinygpt.pth"
 
 
 # ==========================================
-# 2. LOAD CORPUS
-# ==========================================
-
-with open("corpus.txt", "r", encoding="utf-8") as f:
-    text = f.read()
-
-if not text.strip():
-    raise ValueError("corpus.txt is empty.")
-
-print("\nCorpus loaded successfully.")
-
-
-# ==========================================
-# 3. TRAIN SENTENCEPIECE BPE TOKENIZER
-# ==========================================
-
-spm.SentencePieceTrainer.train(
-    input="corpus.txt",
-    model_prefix="tokenizer",
-    vocab_size=100,
-    model_type="bpe",
-    hard_vocab_limit=False,
-    character_coverage=1.0,
-    unk_id=0,
-    eos_id=1,
-    bos_id=-1,
-    pad_id=-1
-)
-
-sp = spm.SentencePieceProcessor()
-sp.load("tokenizer.model")
-
-vocab_size = sp.get_piece_size()
-
-print("\nTokenizer trained successfully.")
-print("Vocabulary size:", vocab_size)
-
-
-# ==========================================
-# 4. TEXT TO TOKEN IDS
-# ==========================================
-
-ids = []
-
-for line in text.splitlines():
-    if line.strip():
-        ids.extend(sp.encode(line, out_type=int))
-        ids.append(sp.eos_id())
-
-data = torch.tensor(ids, dtype=torch.long)
-
-print("\nEncoded tensor:")
-print(data)
-print("Tensor shape:", data.shape)
-
-if len(data) <= 7:
-    raise ValueError("Corpus is too small for the selected block size.")
-
-
-# ==========================================
-# 5. MODEL CONFIGURATION
-# ==========================================
-
-block_size = 6
-embedding_dim = 32
-n_heads = 2
-n_layers = 2
-
-batch_size = 16
-learning_rate = 1e-3
-epochs = 1500
-
-
-# ==========================================
-# 6. BATCH GENERATION
-# ==========================================
-
-def get_batch():
-
-    ix = torch.randint(
-        len(data) - block_size,
-        (batch_size,)
-    )
-
-    x = torch.stack([
-        data[i:i + block_size] for i in ix
-    ])
-
-    y = torch.stack([
-        data[i + 1:i + block_size + 1] for i in ix
-    ])
-
-    return x.to(device), y.to(device)
-
-
-# ==========================================
-# 7. TINYGPT MODEL
+# TINYGPT MODEL
 # ==========================================
 
 class TinyGPT(nn.Module):
 
-    def __init__(self):
+    def __init__(self, vocab_size):
         super().__init__()
 
         self.token_embedding = nn.Embedding(
             vocab_size,
-            embedding_dim
+            EMBEDDING_DIM
         )
 
         self.position_embedding = nn.Embedding(
-            block_size,
-            embedding_dim
+            BLOCK_SIZE,
+            EMBEDDING_DIM
         )
 
         self.blocks = nn.Sequential(*[
-            Block(embedding_dim, block_size, n_heads)
-            for _ in range(n_layers)
+            Block(EMBEDDING_DIM, BLOCK_SIZE, N_HEADS)
+            for _ in range(N_LAYERS)
         ])
 
-        self.ln_f = nn.LayerNorm(embedding_dim)
+        self.ln_f = nn.LayerNorm(EMBEDDING_DIM)
 
         self.head = nn.Linear(
-            embedding_dim,
+            EMBEDDING_DIM,
             vocab_size
         )
 
@@ -150,7 +65,7 @@ class TinyGPT(nn.Module):
 
         B, T = idx.shape
 
-        if T > block_size:
+        if T > BLOCK_SIZE:
             raise ValueError("Input exceeds block_size.")
 
         tok_emb = self.token_embedding(idx)
@@ -160,9 +75,7 @@ class TinyGPT(nn.Module):
         )
 
         x = tok_emb + pos_emb
-
         x = self.blocks(x)
-
         x = self.ln_f(x)
 
         logits = self.head(x)
@@ -181,13 +94,13 @@ class TinyGPT(nn.Module):
         return logits, loss
 
     @torch.no_grad()
-    def generate(self, idx, max_new_tokens):
+    def generate(self, idx, max_new_tokens, eos_id):
 
         self.eval()
 
         for _ in range(max_new_tokens):
 
-            idx_cond = idx[:, -block_size:]
+            idx_cond = idx[:, -BLOCK_SIZE:]
 
             logits, _ = self(idx_cond)
 
@@ -195,86 +108,265 @@ class TinyGPT(nn.Module):
 
             probs = F.softmax(logits, dim=-1)
 
-            next_idx = torch.multinomial(probs, num_samples=1)
+            next_idx = torch.multinomial(
+                probs,
+                num_samples=1
+            )
 
             idx = torch.cat((idx, next_idx), dim=1)
 
-            if next_idx.item() == sp.eos_id():
+            if next_idx.item() == eos_id:
                 break
 
         return idx
 
 
 # ==========================================
-# 8. MODEL TRAINING
+# TRAINING MODE
 # ==========================================
 
-model = TinyGPT().to(device)
+def train_model():
 
-optimizer = torch.optim.AdamW(
-    model.parameters(),
-    lr=learning_rate
-)
+    print("\nLoading corpus...")
 
-print("\nStarting TinyGPT training...\n")
+    with open(CORPUS_FILE, "r", encoding="utf-8") as f:
+        text = f.read()
 
-for step in range(epochs):
+    if not text.strip():
+        raise ValueError("corpus.txt is empty.")
 
-    xb, yb = get_batch()
+    print("Corpus loaded successfully.")
 
-    logits, loss = model(xb, yb)
+    print("\nTraining SentencePiece tokenizer...")
 
-    optimizer.zero_grad()
+    spm.SentencePieceTrainer.train(
+        input=CORPUS_FILE,
+        model_prefix="tokenizer",
+        vocab_size=100,
+        model_type="bpe",
+        hard_vocab_limit=False,
+        character_coverage=1.0,
+        unk_id=0,
+        eos_id=1,
+        bos_id=-1,
+        pad_id=-1
+    )
 
-    loss.backward()
+    sp = spm.SentencePieceProcessor(
+        model_file=TOKENIZER_FILE
+    )
 
-    optimizer.step()
+    vocab_size = sp.get_piece_size()
 
-    if step % 300 == 0:
-        print(
-            f"Step {step}/{epochs}, "
-            f"Loss: {loss.item():.4f}"
+    print("Tokenizer trained successfully.")
+    print("Vocabulary size:", vocab_size)
+
+    # Encode corpus
+
+    ids = []
+
+    for line in text.splitlines():
+
+        if line.strip():
+
+            ids.extend(
+                sp.encode(line, out_type=int)
+            )
+
+            ids.append(sp.eos_id())
+
+    data = torch.tensor(ids, dtype=torch.long)
+
+    if len(data) <= BLOCK_SIZE:
+        raise ValueError("Corpus is too small.")
+
+    print("\nEncoded tensor shape:", data.shape)
+
+    # Batch generation
+
+    def get_batch():
+
+        ix = torch.randint(
+            len(data) - BLOCK_SIZE,
+            (BATCH_SIZE,)
+        )
+
+        x = torch.stack([
+            data[i:i + BLOCK_SIZE] for i in ix
+        ])
+
+        y = torch.stack([
+            data[i + 1:i + BLOCK_SIZE + 1] for i in ix
+        ])
+
+        return x.to(device), y.to(device)
+
+    # Initialize model
+
+    model = TinyGPT(vocab_size).to(device)
+
+    optimizer = torch.optim.AdamW(
+        model.parameters(),
+        lr=LEARNING_RATE
+    )
+
+    print("\nStarting TinyGPT training...\n")
+
+    for step in range(EPOCHS):
+
+        xb, yb = get_batch()
+
+        logits, loss = model(xb, yb)
+
+        optimizer.zero_grad()
+
+        loss.backward()
+
+        optimizer.step()
+
+        if step % 300 == 0:
+
+            print(
+                f"Step {step}/{EPOCHS}, "
+                f"Loss: {loss.item():.4f}"
+            )
+
+    # Save model
+
+    torch.save(
+        model.state_dict(),
+        MODEL_FILE
+    )
+
+    print("\nTraining completed!")
+    print("Model saved as", MODEL_FILE)
+
+
+# ==========================================
+# GENERATION MODE
+# ==========================================
+
+def generate_text(prompt, max_new_tokens):
+
+    print("\nLoading existing tokenizer...")
+
+    sp = spm.SentencePieceProcessor(
+        model_file=TOKENIZER_FILE
+    )
+
+    vocab_size = sp.get_piece_size()
+
+    print("Tokenizer loaded.")
+
+    print("\nLoading trained TinyGPT model...")
+
+    model = TinyGPT(vocab_size).to(device)
+
+    state_dict = torch.load(
+        MODEL_FILE,
+        map_location=device,
+        weights_only=True
+    )
+
+    model.load_state_dict(state_dict, strict=True)
+
+    model.eval()
+
+    print("Trained model loaded successfully.")
+
+    # Encode user prompt
+
+    context_ids = sp.encode(
+        prompt,
+        out_type=int
+    )
+
+    if not context_ids:
+        raise ValueError("Please enter a valid prompt.")
+
+    context = torch.tensor(
+        [context_ids],
+        dtype=torch.long,
+        device=device
+    )
+
+    # Generate text
+
+    generated = model.generate(
+        context,
+        max_new_tokens=max_new_tokens,
+        eos_id=sp.eos_id()
+    )
+
+    generated_ids = generated[0].tolist()
+
+    generated_text = sp.decode(generated_ids)
+
+    print("\nYour prompt:")
+    print(prompt)
+
+    print("\nGenerated text:")
+    print(generated_text)
+
+
+# ==========================================
+# COMMAND LINE INTERFACE
+# ==========================================
+
+def main():
+
+    parser = argparse.ArgumentParser(
+        description="TinyGPT Training and Text Generation"
+    )
+
+    mode = parser.add_mutually_exclusive_group(
+        required=True
+    )
+
+    mode.add_argument(
+        "--train",
+        action="store_true",
+        help="Train TinyGPT from scratch"
+    )
+
+    mode.add_argument(
+        "--generate",
+        action="store_true",
+        help="Generate text using the saved model"
+    )
+
+    parser.add_argument(
+        "--prompt",
+        type=str,
+        help="Your custom text prompt"
+    )
+
+    parser.add_argument(
+        "--tokens",
+        type=int,
+        default=20,
+        help="Maximum number of new tokens (default: 20)"
+    )
+
+    args = parser.parse_args()
+
+    if args.train:
+
+        train_model()
+
+    elif args.generate:
+
+        if not args.prompt or not args.prompt.strip():
+            parser.error("--generate requires a non-empty --prompt.")
+
+        if args.tokens < 1:
+            parser.error("--tokens must be greater than zero.")
+
+        generate_text(
+            args.prompt,
+            args.tokens
         )
 
 
-print("\nTraining completed!")
-
-
-# ==========================================
-# 9. SAVE TRAINED MODEL
-# ==========================================
-
-torch.save(
-    model.state_dict(),
-    "tinygpt.pth"
-)
-
-print("Model saved as tinygpt.pth")
-
-
-# ==========================================
-# 10. TEXT GENERATION
-# ==========================================
-
-prompt = "hello"
-
-context_ids = sp.encode(prompt, out_type=int)
-
-context = torch.tensor(
-    [context_ids],
-    dtype=torch.long,
-    device=device
-)
-
-generated = model.generate(
-    context,
-    max_new_tokens=20
-)
-
-generated_ids = generated[0].tolist()
-
-generated_text = sp.decode(generated_ids)
-
-print("\nPrompt:", prompt)
-print("\nGenerated text:")
-print(generated_text)
+if __name__ == "__main__":
+    main()

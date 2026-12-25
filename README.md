@@ -1,19 +1,18 @@
 # TinyGPT: A Mini Transformer Language Model
 
-A small GPT-style language model built from scratch using Python and PyTorch.
-
-This educational project demonstrates the fundamental pipeline behind modern language models, from text tokenization to autoregressive text generation.
+A small GPT-style language model built from scratch using Python, PyTorch, and SentencePiece.
 
 ## Features
 
 - SentencePiece BPE tokenizer
-- Token encoding and decoding
 - Token and positional embeddings
-- Transformer blocks with causal self-attention
+- Causal self-attention
 - Multi-head attention
-- Feed-forward neural networks
+- Transformer blocks
 - Next-token prediction
 - Autoregressive text generation
+- Separate training and generation modes
+- Custom text prompts
 
 ## Technologies
 
@@ -31,25 +30,50 @@ TinyGPT/
 ├── transformer_blocks.py
 ├── tokenizer.model
 ├── tokenizer.vocab
-└── tinygpt.pth
+├── tinygpt.pth
+├── requirements.txt
+├── README.md
+└── .gitignore
 ```
 
-## Run the Project
+## Installation
 
-1. Create and activate a virtual environment.
-2. Install dependencies:
+Create and activate a virtual environment:
 
-```bash
+```powershell
+python -m venv venv
+.\venv\Scripts\Activate.ps1
+```
+
+Install dependencies:
+
+```powershell
 pip install -r requirements.txt
 ```
 
-3. Run:
+## Usage
 
-```bash
-python tinygpt_tokenizer.py
+### 1. Train the model
+
+```powershell
+python tinygpt_tokenizer.py --train
 ```
 
-The model trains on the included text corpus and generates text from a prompt.
+This trains the tokenizer and Transformer model and saves the trained weights.
+
+### 2. Generate text
+
+```powershell
+python tinygpt_tokenizer.py --generate --prompt "Pakistan is a beautiful country"
+```
+
+Generate more tokens:
+
+```powershell
+python tinygpt_tokenizer.py --generate --prompt "Artificial intelligence" --tokens 30
+```
+
+Generation loads the saved model without retraining.
 
 ## Model Configuration
 
@@ -62,9 +86,9 @@ The model trains on the included text corpus and generates text from a prompt.
 
 ## Learning Outcomes
 
-This project demonstrates how tokenization, embeddings, self-attention, transformer blocks, and next-token prediction work together in a GPT-style language model.
+This project demonstrates the core concepts behind GPT-style language models, including tokenization, embeddings, self-attention, Transformer architecture, and autoregressive generation.
 
-**Note:** TinyGPT is a small educational implementation, not a production-ready language model. Its training corpus and model size are intentionally limited.
+**Note:** TinyGPT is an educational implementation with a small corpus and limited model capacity. It is not a production-ready LLM.
 
 ## Author
 
